@@ -75,6 +75,10 @@ All notable changes to this project are listed here. The format follows
   Windows PowerShell `Export-Csv`). The mark stuck to the first header name, so the report
   failed with "missing CSV columns: timestamp" (exit 1) on a file that has that column.
   The CSV is now read as UTF-8 with or without the mark; UTF-8 files without it read as before.
+- A quoted SLO `window` with surrounding spaces (`window: "30d "`) passed validation but was
+  written unstripped into the generated rules (`[30d ]`, `slo_window: '30d '`, a different label
+  value from `30d`) and dashboard titles. The window is now stored without the spaces, so the
+  output matches `window: 30d`. Windows without spaces generate the same output as before.
 
 ## [0.1.0] - 2026-10-11
 

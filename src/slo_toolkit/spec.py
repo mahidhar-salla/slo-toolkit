@@ -125,6 +125,7 @@ class SLO(_Strict):
     @field_validator("window")
     @classmethod
     def _window(cls, value: str) -> str:
+        value = value.strip()  # rules, labels and dashboards use the value as written
         if to_seconds(value) < 86400:
             raise ValueError("SLO window should be at least 1d (30d or 28d is typical)")
         return value
