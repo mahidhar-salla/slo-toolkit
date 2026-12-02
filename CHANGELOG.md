@@ -79,6 +79,10 @@ All notable changes to this project are listed here. The format follows
   written unstripped into the generated rules (`[30d ]`, `slo_window: '30d '`, a different label
   value from `30d`) and dashboard titles. The window is now stored without the spaces, so the
   output matches `window: 30d`. Windows without spaces generate the same output as before.
+- `report --prometheus-url` with a malformed URL (a port that is not a number, such as
+  `http://localhost:abc`, or a space in the host) or a server that does not answer with HTTP
+  printed a Python traceback (`InvalidURL`, `BadStatusLine`). It now prints one line naming the
+  URL and the error and exits 1, like an unreachable Prometheus. Other errors are unchanged.
 
 ## [0.1.0] - 2026-10-11
 

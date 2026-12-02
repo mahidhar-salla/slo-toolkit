@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import shutil
 import subprocess
@@ -256,6 +257,12 @@ def report(
         reports = report_from_csv(spec, data) if data else report_from_prometheus(spec, prometheus_url or "")
     except (OSError, ValueError, RuntimeError) as exc:
         err.print(f"[red]✗[/red] {escape(str(exc))}")
+        raise typer.Exit(1) from exc
+    except http.client.HTTPException as exc:
+        # A malformed URL (a port that isn't a number, a space) or a reply that isn't HTTP.
+        # These aren't OSError, so they used to escape as a traceback.
+        message = f"cannot query {prometheus_url}: {type(exc).__name__}: {str(exc).strip()}"
+        err.print(f"[red]✗[/red] {escape(message)}", soft_wrap=True)
         raise typer.Exit(1) from exc
     if fmt is Format.json:
         typer.echo(json.dumps({"service": spec.service, "slos": [r.to_dict() for r in reports]}, indent=2))
