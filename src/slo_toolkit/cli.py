@@ -73,6 +73,7 @@ def calc(
     if profile not in POLICIES:
         err.print(f"[red]unknown profile {escape(repr(profile))}[/red]; choose from {', '.join(POLICIES)}")
         raise typer.Exit(2)
+    window = window.strip()
     try:
         budget = error_budget(objective)
         to_seconds(window)

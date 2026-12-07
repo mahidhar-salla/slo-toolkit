@@ -7,6 +7,9 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- `calc --window` now strips spaces around the window, so `calc --window ' 30d '` prints
+  `over 30d:` like `--window 30d` instead of echoing the padding in the header. The numbers
+  were already right; spec windows have been stripped since the previous fix.
 - `slo:period_error:ratio` now divides the bad and total event counts over the SLO window
   (new `slo:sli_bad:rate5m` and `slo:sli_total:rate5m` recording rules) instead of averaging
   5m error ratios. The average over-weighted quiet periods, so uneven traffic could report an
