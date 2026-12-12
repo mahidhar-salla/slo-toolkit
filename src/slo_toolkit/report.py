@@ -155,7 +155,7 @@ class _Window:
 
 def _replay(slo: SLO, rows: list[CSVRow], *, end: float, precise: bool) -> list[AlertEpisode]:
     win = _Window(rows)
-    episodes: list[AlertEpisode] = []
+    episodes: list[tuple[float, AlertEpisode]] = []
     for severity in ("page", "ticket"):
         steps = [s for s in slo.alerting.policy if s.severity == severity]
         firing_since: float | None = None
@@ -173,24 +173,26 @@ def _replay(slo: SLO, rows: list[CSVRow], *, end: float, precise: bool) -> list[
             if hit and firing_since is None:
                 firing_since, trigger = ts, hit
             elif not hit and firing_since is not None:
-                episodes.append(
-                    AlertEpisode(
-                        severity,
-                        _iso(firing_since, precise=precise),
-                        _iso(ts, precise=precise),
-                        int(ts - firing_since),
-                        trigger,
-                    )
+                episode = AlertEpisode(
+                    severity,
+                    _iso(firing_since, precise=precise),
+                    _iso(ts, precise=precise),
+                    int(ts - firing_since),
+                    trigger,
                 )
+                episodes.append((firing_since, episode))
                 firing_since = None
         if firing_since is not None:
-            episodes.append(
-                AlertEpisode(
-                    severity, _iso(firing_since, precise=precise), "still firing", int(end - firing_since), trigger
-                )
+            episode = AlertEpisode(
+                severity, _iso(firing_since, precise=precise), "still firing", int(end - firing_since), trigger
             )
-    episodes.sort(key=lambda e: e.start)
-    return episodes
+            episodes.append((firing_since, episode))
+    if precise:
+        episodes.sort(key=lambda entry: entry[0])
+    else:
+        # Existing unbounded reports keep their stable order within a displayed minute.
+        episodes.sort(key=lambda entry: entry[1].start)
+    return [episode for _, episode in episodes]
 
 
 def report_from_rows(

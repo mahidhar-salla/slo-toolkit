@@ -171,3 +171,38 @@ def test_report_rejects_csv_bounds_with_prometheus(monkeypatch):
     )
     assert result.exit_code == 2
     assert "--since and --until require --data" in result.output
+
+
+@pytest.mark.parametrize("fmt", ["json", "text", "markdown"])
+def test_bounded_replay_orders_minute_and_subminute_starts(tmp_path, fmt):
+    path = tmp_path / "same-minute.csv"
+    path.write_text(
+        "timestamp,slo,good,total\n"
+        "2026-09-07T00:00:00Z,availability,996,1000\n"
+        "2026-09-07T00:00:30Z,availability,0,1000\n",
+        encoding="utf-8",
+    )
+    args = ["report", SPEC, "--data", str(path), "--slo", "availability", "--format", fmt]
+    result = runner.invoke(app, [*args, "--since", "2026-09-07", "--until", "2026-09-08"])
+    assert result.exit_code == 3, result.output
+    if fmt == "json":
+        actual = json.loads(result.output)["slos"][0]["episodes"]
+        assert [(row["severity"], row["start"]) for row in actual] == [
+            ("ticket", "2026-09-07 00:00Z"),
+            ("page", "2026-09-07 00:00:30Z"),
+        ]
+    else:
+        assert result.output.index("2026-09-07 00:00Z") < result.output.index("2026-09-07 00:00:30Z")
+
+    unbounded = runner.invoke(app, args)
+    assert unbounded.exit_code == 3, unbounded.output
+    if fmt == "json":
+        episodes = json.loads(unbounded.output)["slos"][0]["episodes"]
+        assert [(row["severity"], row["start"]) for row in episodes] == [
+            ("page", "2026-09-07 00:00Z"),
+            ("ticket", "2026-09-07 00:00Z"),
+        ]
+    elif fmt == "markdown":
+        assert unbounded.output.index("| page |") < unbounded.output.index("| ticket |")
+    else:
+        assert unbounded.output.index("page ") < unbounded.output.index("ticket ")
