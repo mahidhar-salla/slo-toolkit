@@ -242,6 +242,8 @@ def report(
     prometheus_url: Annotated[str | None, typer.Option(help="Query a live Prometheus instead of a CSV.")] = None,
     fmt: Annotated[Format, typer.Option("--format", "-f", help="Output format.")] = Format.text,
     slo: Annotated[list[str] | None, typer.Option("--slo", help="Only these SLOs (repeatable).")] = None,
+    since: Annotated[str | None, typer.Option(help="Inclusive ISO timestamp for CSV data.")] = None,
+    until: Annotated[str | None, typer.Option(help="Exclusive ISO timestamp for CSV data.")] = None,
 ) -> None:
     """Error budget, burn rates and (for CSV data) a replay of which alerts would have fired."""
     spec = _load(spec_path)
@@ -254,8 +256,15 @@ def report(
     if (data is None) == (prometheus_url is None):
         err.print("[red]pass exactly one of --data or --prometheus-url[/red]")
         raise typer.Exit(2)
+    if data is None and (since is not None or until is not None):
+        err.print("[red]--since and --until require --data[/red]")
+        raise typer.Exit(2)
     try:
-        reports = report_from_csv(spec, data) if data else report_from_prometheus(spec, prometheus_url or "")
+        reports = (
+            report_from_csv(spec, data, since=since, until=until)
+            if data is not None
+            else report_from_prometheus(spec, prometheus_url or "")
+        )
     except (OSError, ValueError, RuntimeError) as exc:
         err.print(f"[red]✗[/red] {escape(str(exc))}")
         raise typer.Exit(1) from exc

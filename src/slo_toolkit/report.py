@@ -29,6 +29,8 @@ from .durations import to_seconds
 from .rules import alert_windows
 from .spec import SLO, Spec
 
+CSVRow = tuple[float, float, float]
+
 
 @dataclass
 class AlertEpisode:
@@ -66,21 +68,32 @@ def _status(remaining: float, burn_1h: float, page_burn: float) -> str:
     return "OK"
 
 
-def _parse_ts(value: str) -> int:
+def _iso_timestamp(value: str, *, assume_utc: bool) -> float:
+    timestamp = datetime.fromisoformat(value.strip())
+    if assume_utc and timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return timestamp.timestamp()
+
+
+def _parse_ts(value: str, *, precise: bool) -> float:
     value = value.strip()
     if value.isdigit():
         return int(value)
-    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
+    timestamp = _iso_timestamp(value, assume_utc=precise)
+    return timestamp if precise else int(timestamp)
 
 
-def _iso(ts: int) -> str:
-    return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d %H:%MZ")
+def _iso(ts: float, *, precise: bool) -> str:
+    timestamp = datetime.fromtimestamp(ts, tz=UTC)
+    if precise and (timestamp.second or timestamp.microsecond):
+        return timestamp.isoformat(sep=" ").replace("+00:00", "Z")
+    return timestamp.strftime("%Y-%m-%d %H:%MZ")
 
 
-def _parse_row(row: dict[str, str], where: str) -> tuple[int, float, float]:
+def _parse_row(row: dict[str, str], where: str, *, precise: bool) -> CSVRow:
     """One CSV row as (ts, good, total). Rejects counts that would silently corrupt the report."""
     try:
-        ts = _parse_ts(row["timestamp"])
+        ts = _parse_ts(row["timestamp"], precise=precise)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{where}: bad timestamp {row['timestamp']!r}") from exc
     counts: dict[str, float] = {}
@@ -99,8 +112,14 @@ def _parse_row(row: dict[str, str], where: str) -> tuple[int, float, float]:
     return ts, counts["good"], counts["total"]
 
 
-def load_csv(path: str | Path) -> dict[str, list[tuple[int, float, float]]]:
-    series: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
+def load_csv(
+    path: str | Path,
+    *,
+    since_ts: float | None = None,
+    until_ts: float | None = None,
+) -> dict[str, list[CSVRow]]:
+    precise = since_ts is not None or until_ts is not None
+    series: dict[str, list[CSVRow]] = defaultdict(list)
     # utf-8-sig drops the byte order mark Excel and PowerShell write; without it the BOM
     # sticks to the first column name and "timestamp" reads as missing.
     with open(path, newline="", encoding="utf-8-sig") as fh:
@@ -110,7 +129,10 @@ def load_csv(path: str | Path) -> dict[str, list[tuple[int, float, float]]]:
             raise ValueError(f"{path}: missing CSV columns: {', '.join(sorted(missing))}")
         for row in reader:
             where = f"{path}, line {reader.line_num} (SLO {row['slo']!r})"
-            series[row["slo"]].append(_parse_row(row, where))
+            parsed = _parse_row(row, where, precise=precise)
+            rows = series[row["slo"]]
+            if (since_ts is None or parsed[0] >= since_ts) and (until_ts is None or parsed[0] < until_ts):
+                rows.append(parsed)
     for rows in series.values():
         rows.sort()
     return series
@@ -119,7 +141,7 @@ def load_csv(path: str | Path) -> dict[str, list[tuple[int, float, float]]]:
 class _Window:
     """Prefix sums so any trailing-window error ratio is O(log n)."""
 
-    def __init__(self, rows: list[tuple[int, float, float]]):
+    def __init__(self, rows: list[CSVRow]):
         self.ts = [r[0] for r in rows]
         self.bad = [0.0, *accumulate(r[2] - r[1] for r in rows)]
         self.total = [0.0, *accumulate(r[2] for r in rows)]
@@ -131,13 +153,12 @@ class _Window:
         return (self.bad[i + 1] - self.bad[lo]) / total if total else 0.0
 
 
-def _replay(slo: SLO, rows: list[tuple[int, float, float]]) -> list[AlertEpisode]:
+def _replay(slo: SLO, rows: list[CSVRow], *, end: float, precise: bool) -> list[AlertEpisode]:
     win = _Window(rows)
-    step = (rows[1][0] - rows[0][0]) if len(rows) > 1 else 60
     episodes: list[AlertEpisode] = []
     for severity in ("page", "ticket"):
         steps = [s for s in slo.alerting.policy if s.severity == severity]
-        firing_since: int | None = None
+        firing_since: float | None = None
         trigger = ""
         for i, (ts, _, _) in enumerate(rows):
             hit = ""
@@ -152,26 +173,47 @@ def _replay(slo: SLO, rows: list[tuple[int, float, float]]) -> list[AlertEpisode
             if hit and firing_since is None:
                 firing_since, trigger = ts, hit
             elif not hit and firing_since is not None:
-                episodes.append(AlertEpisode(severity, _iso(firing_since), _iso(ts), ts - firing_since, trigger))
+                episodes.append(
+                    AlertEpisode(
+                        severity,
+                        _iso(firing_since, precise=precise),
+                        _iso(ts, precise=precise),
+                        int(ts - firing_since),
+                        trigger,
+                    )
+                )
                 firing_since = None
         if firing_since is not None:
-            end = rows[-1][0] + step
-            episodes.append(AlertEpisode(severity, _iso(firing_since), "still firing", end - firing_since, trigger))
+            episodes.append(
+                AlertEpisode(
+                    severity, _iso(firing_since, precise=precise), "still firing", int(end - firing_since), trigger
+                )
+            )
     episodes.sort(key=lambda e: e.start)
     return episodes
 
 
-def report_from_rows(slo: SLO, rows: list[tuple[int, float, float]], source: str) -> SLOReport:
+def report_from_rows(
+    slo: SLO,
+    rows: list[CSVRow],
+    source: str,
+    *,
+    until_ts: float | None = None,
+    precise: bool = False,
+) -> SLOReport:
     if not rows:
         raise ValueError(f"no data for SLO {slo.name!r}")
     win = _Window(rows)
     last = len(rows) - 1
     step = (rows[1][0] - rows[0][0]) if len(rows) > 1 else 60
     period = to_seconds(slo.window)
-    coverage = min(period, rows[-1][0] - rows[0][0] + step)
+    end = rows[-1][0] + step
+    if until_ts is not None:
+        end = min(end, until_ts)
+    coverage = min(period, int(end - rows[0][0]))
     error_ratio = win.ratio(last, period)
     rates = {w: round(burn_rate(win.ratio(last, to_seconds(w)), slo.objective), 3) for w in alert_windows(slo)}
-    return _finish(slo, source, coverage, error_ratio, rates, _replay(slo, rows))
+    return _finish(slo, source, coverage, error_ratio, rates, _replay(slo, rows, end=end, precise=precise))
 
 
 def _finish(
@@ -200,13 +242,38 @@ def _finish(
     )
 
 
-def report_from_csv(spec: Spec, path: str | Path) -> list[SLOReport]:
-    data = load_csv(path)
+def _window_bound(value: str | None, flag: str) -> float | None:
+    if value is None:
+        return None
+    try:
+        return _iso_timestamp(value, assume_utc=True)
+    except (ValueError, OverflowError, OSError) as exc:
+        raise ValueError(f"{flag} must be an ISO timestamp, got {value!r}") from exc
+
+
+def report_from_csv(
+    spec: Spec, path: str | Path, *, since: str | None = None, until: str | None = None
+) -> list[SLOReport]:
+    since_ts = _window_bound(since, "--since")
+    until_ts = _window_bound(until, "--until")
+    if since_ts is not None and until_ts is not None and since_ts > until_ts:
+        raise ValueError("--since must be at or before --until")
+    data = load_csv(path, since_ts=since_ts, until_ts=until_ts)
     out = []
     for slo in spec.slos:
         if slo.name not in data:
             raise ValueError(f"{path}: no rows for SLO {slo.name!r} (found: {', '.join(sorted(data))})")
-        out.append(report_from_rows(slo, data[slo.name], f"csv:{Path(path).name}"))
+        if not data[slo.name]:
+            raise ValueError(f"{path}: no rows in the requested CSV window for SLO {slo.name!r}")
+        out.append(
+            report_from_rows(
+                slo,
+                data[slo.name],
+                f"csv:{Path(path).name}",
+                until_ts=until_ts,
+                precise=since_ts is not None or until_ts is not None,
+            )
+        )
     return out
 
 
