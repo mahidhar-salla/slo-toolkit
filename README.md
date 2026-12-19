@@ -83,6 +83,12 @@ slos:
 
 Use `good` or `bad` (one of them) over `total`. `{{window}}` is replaced with each alerting window. Labels, alert routing and the alert policy are optional; see [`examples/`](examples/).
 
+Editors can autocomplete and validate a spec with a JSON Schema header (VS Code, or any editor via the yaml-language-server). Generate it with `slo-toolkit schema > slo-toolkit.schema.json` and add the first line to a spec (the path is relative to the spec file):
+
+```yaml
+# yaml-language-server: $schema=./slo-toolkit.schema.json
+```
+
 The generated output for this spec is committed, so you can read it without installing anything: [rules](examples/http-api/out/checkout-api.rules.yaml) · [dashboard](examples/http-api/out/checkout-api.dashboard.json).
 
 ## Commands
@@ -95,6 +101,7 @@ The generated output for this spec is committed, so you can read it without inst
 | `slo-toolkit report <spec> --data file.csv` | SLI, budget left, burn rate per window, and a replay of page/ticket alerts over the history |
 | `slo-toolkit report <spec> --prometheus-url URL` | Same numbers from a live Prometheus (queries the raw SLI, so it works before the rules are deployed) |
 | `slo-toolkit simulate <spec>` | Deterministic synthetic traffic for demos and testing |
+| `slo-toolkit schema` | The JSON Schema for a spec, so editors can autocomplete and validate it |
 
 `report` prints text, Markdown (`-f markdown`, handy for a weekly review or a ticket) or JSON, and exits with code 3 when an SLO is already missed, so it can gate a pipeline.
 
