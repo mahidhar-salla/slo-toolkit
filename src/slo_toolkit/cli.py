@@ -294,6 +294,13 @@ def simulate(
     )
 
 
+@app.command()
+def schema() -> None:
+    """Write the JSON Schema for a spec, so editors can autocomplete and validate it."""
+    doc = {"$schema": "https://json-schema.org/draft/2020-12/schema", **Spec.model_json_schema()}
+    typer.echo(json.dumps(doc, indent=2))
+
+
 def run() -> None:  # pragma: no cover
     sys.exit(app())
 

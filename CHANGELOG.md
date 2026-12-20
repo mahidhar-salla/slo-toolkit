@@ -6,6 +6,9 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `slo-toolkit schema` writes the JSON Schema for a spec, so editors can autocomplete and validate a spec file with a `# yaml-language-server: $schema=...` header.
+
 ### Fixed
 - `calc --window` now strips spaces around the window, so `calc --window ' 30d '` prints
   `over 30d:` like `--window 30d` instead of echoing the padding in the header. The numbers
